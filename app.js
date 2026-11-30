@@ -46,7 +46,7 @@ function cortaN(days, corte = 0.30) {
 
 // ===== Sem 15-15-15: tira o 15-15-15 da semana e repõe K2O com 07-12-30 e N com MagCal =====
 // Para cada 1 g de 15-15-15: +0,5 g de 07-12-30 (repõe o K2O) e +0,885 g de MagCal (repõe o N que falta).
-const tem15 = () => !!CROP && CROP.weeks.some(w => w.days.some(d => d.p.some(q => q[0].includes('15-15-15') && q[1] > 0)));
+const tem15 = () => !!CROP && (!!CROP.weeks15 || CROP.weeks.some(w => w.days.some(d => d.p.some(q => q[0].includes('15-15-15') && q[1] > 0))));
 function tira15(days, label) {
   const ds = days.map(d => ({...d, p: d.p.map(q => [...q])}));
   const all = ds.flatMap(d => d.p);
@@ -63,7 +63,8 @@ function tira15(days, label) {
 
 function compute(p) {
   const fator = p.ep * p.vz / p.eg;
-  const weeks = CROP.weeks.map(w => { const fi = faseIdx(w.label); let lastT = null; return {label: w.label, fi, days: (wd => p.exN ? cortaN(wd) : wd)(p.sem15 ? tira15(w.days, w.label) : w.days).map(d => {
+  const usa15 = CROP.weeks15 && !p.sem15 && tem15();   // cultura com versão própria com 15-15-15 (pimentão colorido)
+  const weeks = (usa15 ? CROP.weeks15 : CROP.weeks).map(w => { const fi = faseIdx(w.label); let lastT = null; return {label: w.label, fi, days: (wd => p.exN ? cortaN(wd) : wd)(p.sem15 ? tira15(w.days, w.label) : w.days).map(d => {
     const load = d.p.reduce((s, [, x, f]) => s + (f ? x * f : 0), 0);
     const ecF = p.ec[fi] > 0 ? p.ec[fi] : FASES[fi].ec;
     let t = d.t != null ? d.t : Math.max(Math.round(load / (ecF * REF_FATOR) * 60), 1);
