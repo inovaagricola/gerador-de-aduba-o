@@ -127,6 +127,7 @@ button.exn[aria-pressed="true"]{background:var(--warn);color:#fff}
 .adm{max-width:1100px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:20px}
 .adm section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:12px}
 .adm h2{margin:0;font-size:16px;color:var(--accent)}
+.adm select{font-family:var(--font-ui);font-size:15px}
 .adm .row2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:10px;align-items:end}
 @media (max-width:700px){.adm .row2{grid-template-columns:minmax(0,1fr)}}
 .adm .cks{display:flex;flex-wrap:wrap;gap:8px 16px}
@@ -255,11 +256,12 @@ button.exn[aria-pressed="true"]{background:var(--warn);color:#fff}
         <label class="chk"><input type="checkbox" id="aAtivo" checked><span>Ativo</span></label>
       </div>
       <div class="fld"><label>Culturas liberadas</label><div class="cks" id="aCult"></div></div>
+      <div class="fld" style="max-width:260px"><label for="aLav">Lavouras</label><select id="aLav"><option value="nao">Não vê</option><option value="ver">Só vê</option><option value="editar" selected>Vê e edita</option></select></div>
       <div><button class="primary" id="aSalvar">Salvar acesso</button> <span class="msg" id="aMsg"></span></div>
     </section>
     <section>
       <h2>Pessoas</h2>
-      <div class="tw"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Culturas</th><th>Situação</th><th></th></tr></thead><tbody id="aLista"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Culturas</th><th>Lavouras</th><th>Situação</th><th></th></tr></thead><tbody id="aLista"></tbody></table></div>
     </section>
     <section>
       <h2>Culturas no servidor</h2>

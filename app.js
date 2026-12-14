@@ -218,11 +218,11 @@ function gate(msg, {login = false, trocar = false} = {}) {
 async function sincronizar(user) {
   const email = user.email.toLowerCase();
   const admin = ADMINS.map(e => e.toLowerCase()).includes(email);
-  let nome = user.displayName || email, ids = null;
+  let nome = user.displayName || email, ids = null, lav = 'editar';
   if (!admin) {
     const a = await comPrazo(getDoc(doc(db, 'acessos', email)), 10000);
     if (!a.exists() || a.data().ativo !== true) return {revogado: true};
-    nome = a.data().nome || nome; ids = a.data().culturas || [];
+    nome = a.data().nome || nome; ids = a.data().culturas || []; lav = a.data().lavouras || 'editar';
   }
   let crops = [];
   if (admin) {
@@ -235,7 +235,7 @@ async function sincronizar(user) {
     }
   }
   crops.sort((a, b) => a.ordem - b.ordem);
-  const c = {email, nome, admin, crops, ok: Date.now()};
+  const c = {email, nome, admin, crops, lav, ok: Date.now()};
   salvarCache(c);
   return c;
 }
@@ -245,7 +245,8 @@ function iniciar(c) {
   $('gate').hidden = true; $('main').hidden = false;
   $('who').textContent = c.nome + (c.nome !== c.email ? ' · ' + c.email : '');
   $('tabAdm').hidden = !c.admin;
-  if (!c.admin && !$('adm').hidden) aba('ger');
+  $('tabLav').hidden = c.lav === 'nao';
+  if ((!c.admin && !$('adm').hidden) || (c.lav === 'nao' && !$('lav').hidden)) aba('ger');
   $('valid').textContent = `Acesso confirmado em ${dataBR(c.ok)}. Funciona sem internet até ${dataBR(c.ok + PRAZO)}; conecte antes disso para renovar e receber as atualizações.`;
   if (!CROPS.length) {
     $('crop').innerHTML = ''; $('ger').hidden = !c.admin ? false : $('ger').hidden;
@@ -368,6 +369,7 @@ $('tabGer').addEventListener('click', () => aba('ger'));
 $('tabLav').addEventListener('click', () => aba('lav'));
 $('tabAdm').addEventListener('click', () => aba('adm'));
 let CULTS = [];
+const LAVTXT = {nao: 'Não vê', ver: 'Só vê', editar: 'Vê e edita'};
 async function carregarPainel() {
   if (!navigator.onLine) { $('aMsg').textContent = 'O painel precisa de internet.'; return; }
   try {
@@ -381,14 +383,14 @@ async function carregarPainel() {
     const rows = []; us.forEach(d => rows.push({email: d.id, ...d.data()}));
     rows.sort((a, b) => (a.nome || a.email).localeCompare(b.nome || b.email));
     const nomeC = id => (CULTS.find(c => c.id === id) || {nome: id}).nome;
-    $('aLista').innerHTML = rows.length ? rows.map(r => `<tr class="${r.ativo ? '' : 'off'}"><td>${esc(r.nome || '')}</td><td>${esc(r.email)}</td><td>${(r.culturas || []).map(id => `<span class="chip">${esc(nomeC(id))}</span>`).join('') || '–'}</td><td>${r.ativo ? 'Ativo' : 'Bloqueado'}</td>
+    $('aLista').innerHTML = rows.length ? rows.map(r => `<tr class="${r.ativo ? '' : 'off'}"><td>${esc(r.nome || '')}</td><td>${esc(r.email)}</td><td>${(r.culturas || []).map(id => `<span class="chip">${esc(nomeC(id))}</span>`).join('') || '–'}</td><td>${LAVTXT[r.lavouras || 'editar']}</td><td>${r.ativo ? 'Ativo' : 'Bloqueado'}</td>
       <td style="white-space:nowrap"><button data-ed="${esc(r.email)}">Editar</button> <button data-tg="${esc(r.email)}">${r.ativo ? 'Bloquear' : 'Ativar'}</button> <button class="danger" data-rm="${esc(r.email)}">Remover</button></td></tr>`).join('')
-      : '<tr><td colspan="5" class="msg">Ninguém liberado ainda.</td></tr>';
+      : '<tr><td colspan="6" class="msg">Ninguém liberado ainda.</td></tr>';
     $('aLista').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { const r = rows.find(x => x.email === b.dataset.ed);
-      $('aEmail').value = r.email; $('aNome').value = r.nome || ''; $('aAtivo').checked = !!r.ativo;
+      $('aEmail').value = r.email; $('aNome').value = r.nome || ''; $('aAtivo').checked = !!r.ativo; $('aLav').value = r.lavouras || 'editar';
       document.querySelectorAll('.aCk').forEach(x => x.checked = (r.culturas || []).includes(x.value)); window.scrollTo({top: 0, behavior: 'smooth'}); });
     $('aLista').querySelectorAll('[data-tg]').forEach(b => b.onclick = async () => { const r = rows.find(x => x.email === b.dataset.tg);
-      await setDoc(doc(db, 'acessos', r.email), {...r, email: undefined, ativo: !r.ativo, atualizado: serverTimestamp()}, {merge: true}).catch(() => {}); carregarPainel(); });
+      try { await setDoc(doc(db, 'acessos', r.email), {ativo: !r.ativo, atualizado: serverTimestamp()}, {merge: true}); } catch (e) { $('aMsg').textContent = 'Não foi possível mudar (' + (e.code || e.message) + ').'; } carregarPainel(); });
     $('aLista').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if (!confirmar(b)) return; await deleteDoc(doc(db, 'acessos', b.dataset.rm)); carregarPainel(); });
   } catch (e) { $('aMsg').textContent = 'Não foi possível carregar o painel (' + (e.code || e.message) + ').'; }
 }
@@ -398,8 +400,8 @@ $('aSalvar').addEventListener('click', async () => {
   const email = $('aEmail').value.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $('aMsg').textContent = 'Digite um e-mail válido.'; return; }
   const culturas = [...document.querySelectorAll('.aCk:checked')].map(x => x.value);
-  try { await setDoc(doc(db, 'acessos', email), {nome: $('aNome').value.trim(), ativo: $('aAtivo').checked, culturas, atualizado: serverTimestamp()});
-    $('aMsg').textContent = 'Acesso salvo para ' + email + '.'; $('aEmail').value = ''; $('aNome').value = ''; $('aAtivo').checked = true; document.querySelectorAll('.aCk').forEach(x => x.checked = false); carregarPainel(); }
+  try { await setDoc(doc(db, 'acessos', email), {nome: $('aNome').value.trim(), ativo: $('aAtivo').checked, culturas, lavouras: $('aLav').value, atualizado: serverTimestamp()});
+    $('aMsg').textContent = 'Acesso salvo para ' + email + '.'; $('aEmail').value = ''; $('aNome').value = ''; $('aAtivo').checked = true; $('aLav').value = 'editar'; document.querySelectorAll('.aCk').forEach(x => x.checked = false); carregarPainel(); }
   catch (e) { $('aMsg').textContent = 'Não foi possível salvar (' + (e.code || e.message) + ').'; }
 });
 $('cArq').addEventListener('change', async e => {
@@ -424,6 +426,7 @@ const numBR = (t, inteiro) => { t = String(t || '').trim().replace(/\s/g, ''); i
 const lerLav = () => { try { const c = JSON.parse(localStorage.getItem(LKEY)); return c && c.email === SESSAO.email ? c.lista : null; } catch (e) { return null; } };
 const salvarLav = lista => { try { localStorage.setItem(LKEY, JSON.stringify({email: SESSAO.email, lista})); } catch (e) {} };
 const cropDe = l => CROPS.find(c => c.id === l.cultura);
+const podeEditar = () => SESSAO.admin || (SESSAO.lav || 'editar') === 'editar';
 
 async function carregarLavouras() {
   const cache = lerLav(); if (cache) { LAVS = cache; listarLav(); }
@@ -436,6 +439,7 @@ async function carregarLavouras() {
 }
 function opcoes(sel, lista, todos) { const v = sel.value; sel.innerHTML = `<option value="">${todos}</option>` + lista.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join(''); if (lista.some(([k]) => k === v)) sel.value = v; }
 function listarLav() {
+  const ed = podeEditar(); $('lNova').hidden = !ed;
   const cs = new Map(CROPS.map(c => [c.id, c.nome])); LAVS.forEach(l => { if (!cs.has(l.cultura)) cs.set(l.cultura, l.culturaNome || l.cultura); });
   opcoes($('lFc'), [...cs], 'Todas as culturas');
   const ps = new Map(); LAVS.forEach(l => ps.set(l.criadoPor, l.criadoNome || l.criadoPor));
@@ -445,14 +449,14 @@ function listarLav() {
     (!q || q.split(/\s+/).every(w => semAcento([l.produtor, l.local, l.culturaNome, l.obs, l.criadoNome].join(' ')).includes(w))));
   if ($('lOrd').value === 'nome') ls.sort((a, b) => semAcento(a.produtor + ' ' + a.local).localeCompare(semAcento(b.produtor + ' ' + b.local)));
   else ls.sort((a, b) => (b.transplante || '').localeCompare(a.transplante || '') || semAcento(a.produtor).localeCompare(semAcento(b.produtor)));
-  if (!LAVS.length) { $('lLista').innerHTML = `<div class="lvazio">Nenhuma lavoura cadastrada ainda. Toque em "Nova lavoura" para começar.</div>`; return; }
+  if (!LAVS.length) { $('lLista').innerHTML = `<div class="lvazio">Nenhuma lavoura cadastrada ainda.${ed ? ' Toque em "Nova lavoura" para começar.' : ''}</div>`; return; }
   if (!ls.length) { $('lLista').innerHTML = `<div class="lvazio">Nenhuma lavoura encontrada com essa pesquisa.</div>`; return; }
   $('lLista').innerHTML = ls.map(l => {
     const c = cropDe(l), s = situacao(c, l.transplante);
     const det = [l.culturaNome || l.cultura, l.plantas ? nf(l.plantas, 0) + ' plantas' : '', l.transplante ? 'transplante ' + dataTxt(l.transplante) : 'sem data de transplante', 'por ' + (l.criadoNome || l.criadoPor)].filter(Boolean).join(' · ');
     const ops = [l.exN ? 'Excesso de N' : '', l.com15 ? 'Com 15-15-15' : ''].filter(Boolean).join(' · ');
     return `<div class="lrow"><div class="lt"><div class="t">${esc(l.produtor)}${l.local ? ' · ' + esc(l.local) : ''} ${s ? `<span class="pill">${esc(s.txt)}</span>` : `<span class="pill cz">${l.transplante ? 'cultura sem acesso' : 'sem data'}</span>`}</div><div class="s">${esc(det)}${ops ? ' · ' + esc(ops) : ''}</div>${l.obs ? `<div class="o">${esc(l.obs)}</div>` : ''}</div>
-      <div class="acts"><button data-ab="${esc(l.id)}"${c ? '' : ' disabled title="Você não tem acesso a esta cultura"'}>Abrir no gerador</button> <button data-ed="${esc(l.id)}">Editar</button> <button class="danger" data-rm="${esc(l.id)}">Excluir</button></div></div>`; }).join('');
+      <div class="acts"><button data-ab="${esc(l.id)}"${c ? '' : ' disabled title="Você não tem acesso a esta cultura"'}>Abrir no gerador</button>${ed ? ` <button data-ed="${esc(l.id)}">Editar</button> <button class="danger" data-rm="${esc(l.id)}">Excluir</button>` : ''}</div></div>`; }).join('');
   $('lLista').querySelectorAll('[data-ab]').forEach(b => b.onclick = () => abrirLav(LAVS.find(x => x.id === b.dataset.ab)));
   $('lLista').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formLav(LAVS.find(x => x.id === b.dataset.ed)));
   $('lLista').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
@@ -477,6 +481,7 @@ function abrirLav(l) {
 function mostra15() { const c = CROPS.find(x => x.id === $('lfCult').value); $('lf15w').hidden = !temQuinze(c); }
 $('lfCult').addEventListener('change', mostra15);
 function formLav(l) {
+  if (!podeEditar()) return;
   LEDIT = l || null;
   $('lFormT').textContent = l ? 'Editar lavoura' : 'Nova lavoura';
   const cs = CROPS.map(c => [c.id, c.nome]); if (l && !CROPS.some(c => c.id === l.cultura)) cs.push([l.cultura, l.culturaNome || l.cultura]);
@@ -509,7 +514,7 @@ $('lfSalvar').addEventListener('click', async () => {
     else await setDoc(doc(collection(db, 'lavouras')), {...dados, criadoPor: SESSAO.email, criadoNome: SESSAO.nome || SESSAO.email, criado: serverTimestamp()});
     $('lForm').hidden = true; $('lPainel').hidden = false; LEDIT = null;
     await carregarLavouras(); $('lMsg').textContent = 'Lavoura salva.';
-  } catch (e) { $('lfMsg').textContent = e.code === 'permission-denied' ? 'O servidor ainda não liberou salvar lavouras. Fale com o administrador.' : 'Não foi possível salvar (' + (e.code || e.message) + ').'; }
+  } catch (e) { $('lfMsg').textContent = e.code === 'permission-denied' ? 'Você não tem permissão para salvar lavouras. Fale com o administrador.' : 'Não foi possível salvar (' + (e.code || e.message) + ').'; }
   finally { $('lfSalvar').disabled = false; }
 });
 
