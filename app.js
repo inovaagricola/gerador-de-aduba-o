@@ -24,7 +24,7 @@ const title = s => s.toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase());
 
 function read() {
   const v = id => { const t = String($(id).value).trim().replace(/\s/g, ''); return parseFloat(id === 'qtd' ? t.replace(/[.,]/g, '') : t.replace(',', '.')); };
-  return {cli: $('cli').value.trim(), qtd: v('qtd'), eg: v('eg'), ep: v('ep'), vz: v('vz'),
+  return {cli: $('cli').value.trim(), dt: $('dt').value, qtd: v('qtd'), eg: v('eg'), ep: v('ep'), vz: v('vz'),
           adj: $('adj').checked, exN: $('exN').getAttribute('aria-pressed') === 'true', sem15: tem15() && $('s15').getAttribute('aria-pressed') !== 'true', ec: FASES.map((_, i) => v('ec' + i)),
           sel: [...document.querySelectorAll('.pgck')].filter(c => c.checked).map(c => +c.value)};
 }
@@ -46,7 +46,29 @@ function cortaN(days, corte = 0.30) {
 
 // ===== Sem 15-15-15: tira o 15-15-15 da semana e repõe K2O com 07-12-30 e N com MagCal =====
 // Para cada 1 g de 15-15-15: +0,5 g de 07-12-30 (repõe o K2O) e +0,885 g de MagCal (repõe o N que falta).
-const tem15 = () => !!CROP && (!!CROP.weeks15 || CROP.weeks.some(w => w.days.some(d => d.p.some(q => q[0].includes('15-15-15') && q[1] > 0))));
+const temQuinze = c => !!c && (!!c.weeks15 || c.weeks.some(w => w.days.some(d => d.p.some(q => q[0].includes('15-15-15') && q[1] > 0))));
+const tem15 = () => temQuinze(CROP);
+
+// ===== data do transplante: em que dia e fase a lavoura está hoje =====
+const dataISO = iso => { const [y, m, d] = String(iso).split('-').map(Number); return new Date(y, m - 1, d); };
+const dataTxt = iso => iso ? dataISO(iso).toLocaleDateString('pt-BR') : '';
+function situacao(c, iso) {
+  if (!c || !iso) return null;
+  const h = new Date(); h.setHours(0, 0, 0, 0);
+  const d = Math.round((h - dataISO(iso)) / 864e5);
+  if (d < 0) return {d, txt: `Transplante daqui a ${-d} ${d === -1 ? 'dia' : 'dias'}`};
+  const fs = c.fases, labs = c.weeks.map(w => parseInt(w.label));
+  const fim = Math.max(...labs) + 6;
+  if (d > fim) return {d, txt: `${d} dias · programa encerrado`};
+  const f = fs.filter(x => x[1] <= d).pop();
+  const fase = f ? f[0] : (c.bio.length ? 'Bioestimulantes' : fs[0][0]);
+  const wk = labs.filter(x => x <= d).pop();
+  return {d, fase, wk, txt: `${d} ${d === 1 ? 'dia' : 'dias'} · ${fase}`};
+}
+function mostraHoje() {
+  const s = situacao(CROP, $('dt').value);
+  $('hoje').textContent = !s ? '' : s.d < 0 ? s.txt : `Hoje: ${s.txt}${s.wk != null && !s.txt.includes('encerrado') ? ` · semana de ${s.wk} dias` : ''}`;
+}
 function tira15(days, label) {
   const ds = days.map(d => ({...d, p: d.p.map(q => [...q])}));
   const all = ds.flatMap(d => d.p);
@@ -86,7 +108,7 @@ function compute(p) {
 function header(p, ph) {
   return `<div class="top"><div><h3>Programa de Fertirrigação</h3><div class="crop">${esc(CROP.nome)}</div></div>
     <div class="logos">${LOGOS.map(l => `<img src="${l}" alt="">`).join('')}</div></div>
-    <div class="info"><div><b>Produtor</b><span>${esc(title(p.cli))}</span></div><div><b>Plantas</b><span>${nf(p.qtd,0)}</span></div>
+    <div class="info"><div><b>Produtor</b><span>${esc(title(p.cli))}</span></div>${p.dt ? `<div><b>Transplante</b><span>${dataTxt(p.dt)}</span></div>` : ''}<div><b>Plantas</b><span>${nf(p.qtd,0)}</span></div>
     <div><b>Espaç. gotejadores</b><span>${nf(p.eg,2)} m</span></div><div><b>Espaç. plantas</b><span>${nf(p.ep,2)} m</span></div>
     <div><b>Vazão gotejador</b><span>${nf(p.vz,1)} L/h</span></div></div>`;
 }
@@ -126,6 +148,7 @@ function pages(p, r) {
 
 let last = null;
 function update() {
+  mostraHoje();
   const p = read();
   const filled = p.cli && [p.qtd, p.eg, p.ep, p.vz].every(x => isFinite(x) && x > 0);
   const ecOk = !p.adj || p.ec.every(x => isFinite(x) && x > 0 && x <= 5);
@@ -221,7 +244,8 @@ function iniciar(c) {
   SESSAO = c; CROPS = c.crops;
   $('gate').hidden = true; $('main').hidden = false;
   $('who').textContent = c.nome + (c.nome !== c.email ? ' · ' + c.email : '');
-  $('tabGer').hidden = $('tabAdm').hidden = !c.admin;
+  $('tabAdm').hidden = !c.admin;
+  if (!c.admin && !$('adm').hidden) aba('ger');
   $('valid').textContent = `Acesso confirmado em ${dataBR(c.ok)}. Funciona sem internet até ${dataBR(c.ok + PRAZO)}; conecte antes disso para renovar e receber as atualizações.`;
   if (!CROPS.length) {
     $('crop').innerHTML = ''; $('ger').hidden = !c.admin ? false : $('ger').hidden;
@@ -288,13 +312,16 @@ setInterval(() => { const c = lerCache(); if (SESSAO.email && (!c || Date.now() 
 // ================= tela do gerador =================
 $('crop').addEventListener('change', () => { buildCrop(); update(); });
 window.addEventListener('resize', fit);
-['cli','qtd','eg','ep','vz'].forEach(id => $(id).addEventListener('input', update));
-$('exN').addEventListener('click', () => { const on = $('exN').getAttribute('aria-pressed') !== 'true';
+['cli','qtd','eg','ep','vz','dt'].forEach(id => $(id).addEventListener('input', update));
+$('dt').addEventListener('change', update);
+function setExN(on) {
   $('exN').setAttribute('aria-pressed', on); $('exN').textContent = on ? 'Excesso de nitrogênio · ligado (−30% N)' : 'Excesso de nitrogênio';
-  $('exNote').textContent = on ? 'Programa recalculado com 30% menos N (só no MagCal). O tempo de irrigação muda para manter a EC da fase. Toque de novo para voltar ao normal.' : 'Toque para recalcular o programa com 30% menos N, mantendo o potássio.'; update(); });
-$('s15').addEventListener('click', () => { const on = $('s15').getAttribute('aria-pressed') !== 'true';
+  $('exNote').textContent = on ? 'Programa recalculado com 30% menos N (só no MagCal). O tempo de irrigação muda para manter a EC da fase. Toque de novo para voltar ao normal.' : 'Toque para recalcular o programa com 30% menos N, mantendo o potássio.'; }
+$('exN').addEventListener('click', () => { setExN($('exN').getAttribute('aria-pressed') !== 'true'); update(); });
+function setS15(on) {
   $('s15').setAttribute('aria-pressed', on); $('s15').textContent = on ? 'Com 15-15-15 · ligado' : 'Com 15-15-15';
-  $('s15Note').textContent = on ? 'Programa com 15-15-15. Toque de novo para voltar ao programa sem 15-15-15.' : 'O programa sai sem 15-15-15 (K2O reposto com 07-12-30 e N com MagCal). Toque para usar o 15-15-15.'; update(); });
+  $('s15Note').textContent = on ? 'Programa com 15-15-15. Toque de novo para voltar ao programa sem 15-15-15.' : 'O programa sai sem 15-15-15 (K2O reposto com 07-12-30 e N com MagCal). Toque para usar o 15-15-15.'; }
+$('s15').addEventListener('click', () => { setS15($('s15').getAttribute('aria-pressed') !== 'true'); update(); });
 $('adj').addEventListener('change', () => { FASES.forEach((_, i) => $('ec' + i).disabled = !$('adj').checked); update(); });
 document.fonts && document.fonts.ready.then(fit);
 
@@ -332,9 +359,14 @@ if (navigator.canShare && navigator.canShare({files: [new File(['x'], 'x.pdf', {
 }
 
 // ================= painel do administrador =================
-function aba(adm) { $('ger').hidden = adm; $('adm').hidden = !adm; $('tabGer').classList.toggle('on', !adm); $('tabAdm').classList.toggle('on', adm); if (adm) carregarPainel(); else fit(); }
-$('tabGer').addEventListener('click', () => aba(false));
-$('tabAdm').addEventListener('click', () => aba(true));
+function aba(qual) {
+  ['ger', 'lav', 'adm'].forEach(k => $(k).hidden = k !== qual);
+  $('tabGer').classList.toggle('on', qual === 'ger'); $('tabLav').classList.toggle('on', qual === 'lav'); $('tabAdm').classList.toggle('on', qual === 'adm');
+  if (qual === 'adm') carregarPainel(); else if (qual === 'lav') carregarLavouras(); else fit();
+}
+$('tabGer').addEventListener('click', () => aba('ger'));
+$('tabLav').addEventListener('click', () => aba('lav'));
+$('tabAdm').addEventListener('click', () => aba('adm'));
 let CULTS = [];
 async function carregarPainel() {
   if (!navigator.onLine) { $('aMsg').textContent = 'O painel precisa de internet.'; return; }
@@ -381,6 +413,104 @@ $('cArq').addEventListener('change', async e => {
     $('cMsg').textContent = `${lista.length} culturas enviadas: ${lista.map(c => c.nome).join(', ')}.`;
     e.target.value = ''; carregarPainel(); verificar(auth.currentUser, true);
   } catch (err) { $('cMsg').textContent = 'Não foi possível enviar (' + (err.code || err.message) + ').'; }
+});
+
+// ================= lavouras =================
+// Coleção "lavouras" no Firebase; todos com acesso ativo veem e editam todas.
+const LKEY = 'ga_lav_v1';
+let LAVS = [], LEDIT = null;
+const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const numBR = (t, inteiro) => { t = String(t || '').trim().replace(/\s/g, ''); if (!t) return null; const x = parseFloat(inteiro ? t.replace(/[.,]/g, '') : t.replace(',', '.')); return isFinite(x) && x > 0 ? x : NaN; };
+const lerLav = () => { try { const c = JSON.parse(localStorage.getItem(LKEY)); return c && c.email === SESSAO.email ? c.lista : null; } catch (e) { return null; } };
+const salvarLav = lista => { try { localStorage.setItem(LKEY, JSON.stringify({email: SESSAO.email, lista})); } catch (e) {} };
+const cropDe = l => CROPS.find(c => c.id === l.cultura);
+
+async function carregarLavouras() {
+  const cache = lerLav(); if (cache) { LAVS = cache; listarLav(); }
+  if (!navigator.onLine) { $('lMsg').textContent = cache ? 'Sem internet: mostrando as lavouras guardadas no aparelho.' : 'Sem internet. Conecte para ver as lavouras.'; return; }
+  try {
+    const qs = await comPrazo(getDocs(collection(db, 'lavouras')), 10000);
+    LAVS = []; qs.forEach(d => { const x = d.data(); delete x.atualizado; delete x.criado; LAVS.push({id: d.id, ...x}); });
+    salvarLav(LAVS); $('lMsg').textContent = ''; listarLav();
+  } catch (e) { $('lMsg').textContent = e.code === 'permission-denied' ? 'O servidor ainda não liberou as lavouras. Fale com o administrador.' : 'Não foi possível atualizar as lavouras agora.' + (cache ? ' Mostrando as guardadas no aparelho.' : ''); }
+}
+function opcoes(sel, lista, todos) { const v = sel.value; sel.innerHTML = `<option value="">${todos}</option>` + lista.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join(''); if (lista.some(([k]) => k === v)) sel.value = v; }
+function listarLav() {
+  const cs = new Map(CROPS.map(c => [c.id, c.nome])); LAVS.forEach(l => { if (!cs.has(l.cultura)) cs.set(l.cultura, l.culturaNome || l.cultura); });
+  opcoes($('lFc'), [...cs], 'Todas as culturas');
+  const ps = new Map(); LAVS.forEach(l => ps.set(l.criadoPor, l.criadoNome || l.criadoPor));
+  opcoes($('lFp'), [...ps].sort((a, b) => a[1].localeCompare(b[1])), 'Cadastradas por todos');
+  const q = semAcento($('lQ').value).trim(), fc = $('lFc').value, fp = $('lFp').value;
+  let ls = LAVS.filter(l => (!fc || l.cultura === fc) && (!fp || l.criadoPor === fp) &&
+    (!q || q.split(/\s+/).every(w => semAcento([l.produtor, l.local, l.culturaNome, l.obs, l.criadoNome].join(' ')).includes(w))));
+  if ($('lOrd').value === 'nome') ls.sort((a, b) => semAcento(a.produtor + ' ' + a.local).localeCompare(semAcento(b.produtor + ' ' + b.local)));
+  else ls.sort((a, b) => (b.transplante || '').localeCompare(a.transplante || '') || semAcento(a.produtor).localeCompare(semAcento(b.produtor)));
+  if (!LAVS.length) { $('lLista').innerHTML = `<div class="lvazio">Nenhuma lavoura cadastrada ainda. Toque em "Nova lavoura" para começar.</div>`; return; }
+  if (!ls.length) { $('lLista').innerHTML = `<div class="lvazio">Nenhuma lavoura encontrada com essa pesquisa.</div>`; return; }
+  $('lLista').innerHTML = ls.map(l => {
+    const c = cropDe(l), s = situacao(c, l.transplante);
+    const det = [l.culturaNome || l.cultura, l.plantas ? nf(l.plantas, 0) + ' plantas' : '', l.transplante ? 'transplante ' + dataTxt(l.transplante) : 'sem data de transplante', 'por ' + (l.criadoNome || l.criadoPor)].filter(Boolean).join(' · ');
+    const ops = [l.exN ? 'Excesso de N' : '', l.com15 ? 'Com 15-15-15' : ''].filter(Boolean).join(' · ');
+    return `<div class="lrow"><div class="lt"><div class="t">${esc(l.produtor)}${l.local ? ' · ' + esc(l.local) : ''} ${s ? `<span class="pill">${esc(s.txt)}</span>` : `<span class="pill cz">${l.transplante ? 'cultura sem acesso' : 'sem data'}</span>`}</div><div class="s">${esc(det)}${ops ? ' · ' + esc(ops) : ''}</div>${l.obs ? `<div class="o">${esc(l.obs)}</div>` : ''}</div>
+      <div class="acts"><button data-ab="${esc(l.id)}"${c ? '' : ' disabled title="Você não tem acesso a esta cultura"'}>Abrir no gerador</button> <button data-ed="${esc(l.id)}">Editar</button> <button class="danger" data-rm="${esc(l.id)}">Excluir</button></div></div>`; }).join('');
+  $('lLista').querySelectorAll('[data-ab]').forEach(b => b.onclick = () => abrirLav(LAVS.find(x => x.id === b.dataset.ab)));
+  $('lLista').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formLav(LAVS.find(x => x.id === b.dataset.ed)));
+  $('lLista').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    if (!navigator.onLine) { $('lMsg').textContent = 'Para excluir é preciso internet.'; return; }
+    if (!confirmar(b)) return;
+    try { await deleteDoc(doc(db, 'lavouras', b.dataset.rm)); $('lMsg').textContent = 'Lavoura excluída.'; carregarLavouras(); }
+    catch (e) { $('lMsg').textContent = 'Não foi possível excluir (' + (e.code || e.message) + ').'; } });
+}
+['lQ', 'lFc', 'lFp', 'lOrd'].forEach(id => $(id).addEventListener('input', listarLav));
+
+function abrirLav(l) {
+  const c = cropDe(l); if (!c) return;
+  aba('ger');
+  $('crop').value = c.id; buildCrop();
+  $('cli').value = l.produtor + (l.local ? ' - ' + l.local : '');
+  $('dt').value = l.transplante || '';
+  $('qtd').value = l.plantas ? String(l.plantas) : '';
+  [['eg', l.eg], ['ep', l.ep], ['vz', l.vz]].forEach(([id, x]) => $(id).value = x ? nf(x, id === 'vz' ? 1 : 2) : '');
+  setExN(!!l.exN); setS15(!!l.com15 && temQuinze(c));
+  update(); window.scrollTo({top: 0, behavior: 'smooth'});
+}
+function mostra15() { const c = CROPS.find(x => x.id === $('lfCult').value); $('lf15w').hidden = !temQuinze(c); }
+$('lfCult').addEventListener('change', mostra15);
+function formLav(l) {
+  LEDIT = l || null;
+  $('lFormT').textContent = l ? 'Editar lavoura' : 'Nova lavoura';
+  const cs = CROPS.map(c => [c.id, c.nome]); if (l && !CROPS.some(c => c.id === l.cultura)) cs.push([l.cultura, l.culturaNome || l.cultura]);
+  $('lfCult').innerHTML = cs.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+  $('lfProd').value = l ? l.produtor || '' : ''; $('lfLocal').value = l ? l.local || '' : '';
+  if (l) $('lfCult').value = l.cultura; else if (CROP) $('lfCult').value = CROP.id;
+  $('lfDt').value = l ? l.transplante || '' : '';
+  $('lfQtd').value = l && l.plantas ? String(l.plantas) : '';
+  $('lfEg').value = l && l.eg ? nf(l.eg, 2) : ''; $('lfEp').value = l && l.ep ? nf(l.ep, 2) : ''; $('lfVz').value = l && l.vz ? nf(l.vz, 1) : '';
+  $('lfExN').checked = !!(l && l.exN); $('lf15').checked = !!(l && l.com15); $('lfObs').value = l ? l.obs || '' : '';
+  $('lfMsg').textContent = ''; mostra15();
+  $('lPainel').hidden = true; $('lForm').hidden = false; window.scrollTo({top: 0, behavior: 'smooth'}); $('lfProd').focus();
+}
+$('lNova').addEventListener('click', () => formLav(null));
+$('lfCancelar').addEventListener('click', () => { $('lForm').hidden = true; $('lPainel').hidden = false; LEDIT = null; });
+$('lfSalvar').addEventListener('click', async () => {
+  const produtor = $('lfProd').value.trim(), cultura = $('lfCult').value;
+  if (!produtor) { $('lfMsg').textContent = 'Digite o nome do produtor.'; $('lfProd').focus(); return; }
+  if (!cultura) { $('lfMsg').textContent = 'Escolha a cultura.'; return; }
+  const plantas = numBR($('lfQtd').value, true), eg = numBR($('lfEg').value), ep = numBR($('lfEp').value), vz = numBR($('lfVz').value);
+  if ([plantas, eg, ep, vz].some(x => Number.isNaN(x))) { $('lfMsg').textContent = 'Confira os números (ex.: 5000 plantas, 0,20 m, 1,6 L/h).'; return; }
+  if (!navigator.onLine) { $('lfMsg').textContent = 'Para salvar é preciso internet.'; return; }
+  const c = CROPS.find(x => x.id === cultura);
+  const dados = {produtor, local: $('lfLocal').value.trim(), cultura, culturaNome: c ? c.nome : (LEDIT && LEDIT.culturaNome) || cultura,
+    transplante: $('lfDt').value || '', plantas, eg, ep, vz, exN: $('lfExN').checked, com15: temQuinze(c) && $('lf15').checked,
+    obs: $('lfObs').value.trim(), editadoPor: SESSAO.email, atualizado: serverTimestamp()};
+  $('lfSalvar').disabled = true; $('lfMsg').textContent = 'Salvando…';
+  try {
+    if (LEDIT) await setDoc(doc(db, 'lavouras', LEDIT.id), dados, {merge: true});
+    else await setDoc(doc(collection(db, 'lavouras')), {...dados, criadoPor: SESSAO.email, criadoNome: SESSAO.nome || SESSAO.email, criado: serverTimestamp()});
+    $('lForm').hidden = true; $('lPainel').hidden = false; LEDIT = null;
+    await carregarLavouras(); $('lMsg').textContent = 'Lavoura salva.';
+  } catch (e) { $('lfMsg').textContent = e.code === 'permission-denied' ? 'O servidor ainda não liberou salvar lavouras. Fale com o administrador.' : 'Não foi possível salvar (' + (e.code || e.message) + ').'; }
+  finally { $('lfSalvar').disabled = false; }
 });
 
 // ================= app offline =================
